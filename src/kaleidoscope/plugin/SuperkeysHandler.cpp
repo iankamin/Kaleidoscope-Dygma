@@ -30,6 +30,8 @@ namespace plugin
 {
 SuperkeysHandler::Configurations configurations;
 uint16_t SuperkeysHandler::settings_base_ = 0;
+uint16_t SuperkeysHandler::hold_tap_base_ = 0;
+SuperkeysHandler::HoldTapConfig SuperkeysHandler::hold_tap_config_ = {};
 uint8_t SuperkeysHandler::configured_superkeys = 0;
 
 Superkey SuperkeysHandler_sk_array[Utils::MAX_SUPER_KEYS_ACTIVE];
@@ -61,7 +63,8 @@ void SuperkeysHandler::init(const Key (*sk_map)[KEYS_IN_SUPERKEY])
     shared_sk_config.hold_start_ = configurations.hold_start_;
     shared_sk_config.time_out_ = configurations.time_out_;
     shared_sk_config.overlap_threshold_ = configurations.overlap_threshold_;
-    
+    shared_sk_config.hold_tap_flags_ = hold_tap_config_.flags;
+
     uint16_t sk_index = 0;
     uint16_t max_sk = get_configured_sk();
     
@@ -131,6 +134,40 @@ void SuperkeysHandler::save_superkey_map_from(const Key (*sk_map)[KEYS_IN_SUPERK
 uint8_t SuperkeysHandler::get_configured_sk()
 {
     return configured_superkeys;
+}
+
+void SuperkeysHandler::reserve_hold_tap_storage()
+{
+    // Appended: it does not enter the settings CRC, so existing settings stay valid
+    hold_tap_base_ = ::EEPROMSettings.requestAppendedSlice(sizeof(HoldTapConfig));
+    Runtime.storage().get(hold_tap_base_, hold_tap_config_);
+
+    // A keyboard upgrading from a firmware without this slice reads erased flash (0xFF):
+    // start with every Hold Tap Action off
+    if (hold_tap_config_.marker != HOLD_TAP_MARKER)
+    {
+        memset(hold_tap_config_.flags, 0, sizeof(hold_tap_config_.flags));
+        hold_tap_config_.marker = HOLD_TAP_MARKER;
+        hold_tap_commit();
+    }
+    shared_sk_config.hold_tap_flags_ = hold_tap_config_.flags;
+}
+
+void SuperkeysHandler::hold_tap_commit()
+{
+    Runtime.storage().put(hold_tap_base_, hold_tap_config_);
+    Runtime.storage().commit();
+}
+
+uint16_t SuperkeysHandler::tap_timeout_ms()
+{
+    return configurations.time_out_;
+}
+
+bool SuperkeysHandler::hold_tap_enabled(uint16_t superkey_index)
+{
+    if (superkey_index >= Utils::MAX_SUPER_KEYS_ACTIVE) return false;
+    return (hold_tap_config_.flags[superkey_index >> 3] >> (superkey_index & 7)) & 1;
 }
 
 void SuperkeysHandler::cleanup()
@@ -375,6 +412,22 @@ EventHandlerResult SuperkeysHandler::onKeyswitchEvent(Key &mapped_key, KeyAddr k
         return EventHandlerResult::OK;
     }
 
+    // Hold Tap Action: pressing any other key closes every other superkey's hold-tap window,
+    // so only the same superkey pressed twice in a row can hold its Tap action
+    if (keyToggledOn(keyState))
+    {
+        uint16_t pressed_index = IS_OUTSIDE_DYNAMIC_SUPER_RANGE(mapped_key.getRaw())
+                                     ? 0xFFFF
+                                     : (uint16_t)(mapped_key.getRaw() - ranges::DYNAMIC_SUPER_FIRST);
+        for (uint8_t pos = 0; pos < get_configured_sk(); ++pos)
+        {
+            if (SuperkeysHandler_sk_array[pos].get_index() != pressed_index)
+            {
+                SuperkeysHandler_sk_array[pos].cancel_hold_tap();
+            }
+        }
+    }
+
     // If it's not a super-key press, we treat it here.
     if (IS_OUTSIDE_DYNAMIC_SUPER_RANGE(mapped_key.getRaw()))
     {
@@ -403,7 +456,7 @@ EventHandlerResult SuperkeysHandler::beforeReportingState()
 
 EventHandlerResult SuperkeysHandler::onFocusEvent(const char *command)
 {
-    if (::Focus.handleHelp(command, "superkeys.map\nsuperkeys.waitfor\nsuperkeys.timeout\nsuperkeys.repeat\nsuperkeys.holdstart\nsuperkeys.overlap"))
+    if (::Focus.handleHelp(command, "superkeys.map\nsuperkeys.waitfor\nsuperkeys.timeout\nsuperkeys.repeat\nsuperkeys.holdstart\nsuperkeys.overlap\nsuperkeys.holdtap"))
         return EventHandlerResult::OK;
 
     if (strncmp_P(command, "superkeys.", 10) != 0) return EventHandlerResult::OK;
@@ -480,6 +533,35 @@ EventHandlerResult SuperkeysHandler::onFocusEvent(const char *command)
             ::Focus.read(overlap_threshold);
             configurations.overlap_threshold_ = overlap_threshold;
             save_configurations(nullptr);
+        }
+    }
+    // superkeys.holdtap: one 0/1 per superkey, in superkey order. Writing replaces every flag;
+    // superkeys left out of the list are turned off.
+    if (strcmp_P(command + 10, "holdtap") == 0)
+    {
+        if (::Focus.isEOL())
+        {
+            for (uint8_t i = 0; i < Utils::MAX_SUPER_KEYS_ACTIVE; i++)
+            {
+                ::Focus.send((uint8_t)((hold_tap_config_.flags[i >> 3] >> (i & 7)) & 1));
+            }
+        }
+        else
+        {
+            memset(hold_tap_config_.flags, 0, sizeof(hold_tap_config_.flags));
+            uint8_t pos = 0;
+            uint8_t value = 0;
+            while (!::Focus.isEOL() && pos < Utils::MAX_SUPER_KEYS_ACTIVE)
+            {
+                ::Focus.read(value);
+                if (value != 0)
+                {
+                    hold_tap_config_.flags[pos >> 3] |= (uint8_t)(1 << (pos & 7));
+                }
+                pos++;
+            }
+            hold_tap_config_.marker = HOLD_TAP_MARKER;
+            hold_tap_commit();
         }
     }
 

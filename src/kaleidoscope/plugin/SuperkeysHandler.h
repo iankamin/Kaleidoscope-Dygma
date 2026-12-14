@@ -115,6 +115,22 @@ namespace kaleidoscope
                 }
             };
 
+            /* Hold Tap Action: one flag per superkey. With its flag set, a Fast Superkey pressed again
+             * within time_out_ + hold_start_ of its last tap holds its Tap action down instead of
+             * resolving to Hold. Kept in its own slice, appended after every other one so that no
+             * existing setting moves and the settings CRC is unchanged. */
+            struct __attribute__((packed)) HoldTapConfig
+            {
+                uint8_t marker; // HOLD_TAP_MARKER once initialised; erased flash reads 0xFF
+                uint8_t flags[(Utils::MAX_SUPER_KEYS_ACTIVE + 7) / 8];
+            };
+            static void reserve_hold_tap_storage();
+            // Whether the superkey at this index has its Hold Tap Action on (read by Qukeys, which
+            // handles the Fast Superkeys that KeyRoleManager turns into qukeys)
+            static bool hold_tap_enabled(uint16_t superkey_index);
+            // Superkey tap timeout (superkeys.timeout), also used by Autoshift's hold-tap window
+            static uint16_t tap_timeout_ms();
+
             static void set_minimum_hold(uint16_t minimum_hold);
 
             static void save_superkey_map_from(const Key (*sk_map)[KEYS_IN_SUPERKEY], uint8_t active_superkeys);
@@ -134,6 +150,10 @@ namespace kaleidoscope
             private:
             
             static uint16_t settings_base_;
+            static constexpr uint8_t HOLD_TAP_MARKER = 0x5A;
+            static uint16_t hold_tap_base_;
+            static HoldTapConfig hold_tap_config_;
+            static void hold_tap_commit();
             
             static uint8_t configured_superkeys;
             static uint8_t cache_modifiers;

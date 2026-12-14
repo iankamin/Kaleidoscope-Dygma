@@ -61,6 +61,7 @@ void Superkey::disable()
     superKeyState.timeStamp = 0;
     superKeyState.pressed = false;
     superKeyState.released = false;
+    hold_tap_armed_ = false;
     timeline.remove(this->keyaddr_);
 }
 
@@ -127,6 +128,15 @@ void Superkey::run()
 /************SUPERKEY STATES*************/
 void Superkey::key_pressed()
 {
+    // Hold Tap Action: a Fast Superkey pressed again within time_out_ + hold_start_ of its last tap
+    // is armed. Nothing is sent yet: released before hold_start_ it is an ordinary tap; held for
+    // hold_start_, hold() sends its Tap action, held down, in place of Hold.
+    hold_tap_armed_ = superKeyState.is_qukey && hold_tap_enabled() && last_tap_release_ != 0 &&
+                      !kaleidoscope::Runtime_::hasTimeExpired(
+                          last_tap_release_,
+                          (uint32_t)shared_config_->time_out_ + (uint32_t)shared_config_->hold_start_);
+    last_tap_release_ = 0;
+
     tap();
 }
 
@@ -135,11 +145,13 @@ void Superkey::key_released()
     // Capture whether this cycle was a hold before release() resets flags
     bool was_hold = superKeyState.holded;
     release();
-    
+
     // For qukeys: if there's no earlier superkey pending, finalize immediately
     // on release to ensure the instance is disabled before a rapid next press.
     if (superKeyState.is_qukey)
     {
+        // Only a real tap opens the hold-tap window: not a Hold, and not a held Tap
+        last_tap_release_ = was_hold ? 0 : kaleidoscope::Runtime_::millisAtCycleStart();
         bool has_previous = timeline.has_previous_superkey_pending(this->keyaddr_);
         if (!has_previous)
         {
@@ -190,6 +202,11 @@ void Superkey::hold()
     superKeyState.released = false;
     if (!superKeyState.triggered)
     {
+        // Armed Hold Tap Action: the hold sends the Tap action, kept pressed like Hold would be
+        if (hold_tap_armed_)
+        {
+            superKeyState.tap_count = static_cast<uint8_t>(Utils::TapType::Tap_Once);
+        }
         send_key();
     }
     //! we want to check if the held key should continue sending the key to the OS. e.g: shift
@@ -328,6 +345,13 @@ uint16_t Superkey::get_index() const
 bool Superkey::is_qukey() const
 {
     return superKeyState.is_qukey;
+}
+
+bool Superkey::hold_tap_enabled() const
+{
+    if (shared_config_ == nullptr || shared_config_->hold_tap_flags_ == nullptr) return false;
+    if (index_ >= Utils::MAX_SUPER_KEYS_ACTIVE) return false;
+    return (shared_config_->hold_tap_flags_[index_ >> 3] >> (index_ & 7)) & 1;
 }
 
 void Superkey::set_key_and_keyAddr(Key key, KeyAddr keyAddr)

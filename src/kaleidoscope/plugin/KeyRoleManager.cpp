@@ -384,6 +384,11 @@ void KeyRoleManager::setup_superkeys(uint8_t _max_layers)
     SuperkeysHandler::setup(configured_superkeys,key_storage.keys); // Initialize the SuperkeysHandler plugin.
 }
 
+void KeyRoleManager::reserve_hold_tap_storage()
+{
+    SuperkeysHandler::reserve_hold_tap_storage();
+}
+
 void KeyRoleManager::set_active_sk() 
 {
     this->configured_superkeys = 0;

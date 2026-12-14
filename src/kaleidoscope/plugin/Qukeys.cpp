@@ -67,6 +67,18 @@ EventHandlerResult Qukeys::onKeyswitchEvent(Key& key, KeyAddr k, uint8_t key_sta
         k != event_queue_.addr(0) && !isModifierKey(key)) {
       return EventHandlerResult::OK;
     }
+    // Hold Tap Action: a press of the qukey whose plain tap just ended, inside the
+    // window (superkey tap timeout + qukey hold timeout), is armed if its superkey
+    // has the option on. Any press closes the window, so only the same key twice in
+    // a row qualifies.
+    if (keyToggledOn(key_state)) {
+      uint16_t window = SuperkeysHandler::tap_timeout_ms() + hold_timeout_;
+      if (hold_tap_window_open_ && k == hold_tap_addr_ &&
+          !Runtime.hasTimeExpired(hold_tap_release_, window) && holdTapEnabled(k)) {
+        hold_tap_armed_addr_ = k;
+      }
+      hold_tap_window_open_ = false;
+    }
     // If we can't trivially ignore the event, just add it to the queue.
     event_queue_.append(k, key_state);
     // In order to prevent overflowing the queue, process it now.
@@ -148,6 +160,11 @@ EventHandlerResult Qukeys::beforeReportingState() {
     // it takes on its secondary value.
     Key event_key = isModifierKey(queue_head_.primary_key) ?
                     queue_head_.primary_key : queue_head_.alternate_key;
+    // Hold Tap Action: an armed press held this long takes its primary (Tap)
+    // value, kept pressed until the key is released, instead of Hold.
+    if (event_queue_.addr(0) == hold_tap_armed_addr_) {
+      event_key = queue_head_.primary_key;
+    }
     flushEvent(event_key);
   }
   return EventHandlerResult::OK;
@@ -240,6 +257,13 @@ bool Qukeys::processQueue() {
       if (next_keypress_index == 0 || overlap_threshold_ == 0) {
         Key event_key = qukey_is_spacecadet ?
                         queue_head_.alternate_key : queue_head_.primary_key;
+        // Hold Tap Action: a plain tap of this qukey, with no other key pressed
+        // in between, opens the window for its next press.
+        if (!qukey_is_spacecadet && next_keypress_index == 0) {
+          hold_tap_addr_ = queue_head_addr;
+          hold_tap_release_ = event_queue_.timestamp(i);
+          hold_tap_window_open_ = true;
+        }
         flushEvent(event_key);
         return true;
       }
@@ -317,6 +341,10 @@ void Qukeys::flushEvent(Key event_key) {
     prior_keypress_timestamp_ = event_queue_.timestamp(0);
   }
 
+  // However the armed Hold Tap Action press is resolved, it is no longer armed.
+  if (!event_queue_.isRelease(0) && queue_head_addr == hold_tap_armed_addr_) {
+    hold_tap_armed_addr_ = KeyAddr();
+  }
   // Remove the head event from the queue:
   event_queue_.shift();
   // This ensures that the flushed event will be ignored by the event handler hook:
@@ -364,6 +392,19 @@ bool Qukeys::isQukey(KeyAddr k) {
 // Specific test for DualUse keys (in-keymap qukeys); this is a separate
 // function because it gets called on its own when Qukeys is turned off. Like
 // isQukey(), it sets `queue_head_.*` as a side effect.
+// Whether the qukey at `k` comes from a Fast Superkey with its Hold Tap Action on.
+// Two superkeys with the same Tap and Hold share one qukey code; the first one's
+// option applies.
+bool Qukeys::holdTapEnabled(KeyAddr k) {
+  uint16_t raw = Layer.lookupOnActiveLayer(k).getRaw();
+  bool dual_use = (raw >= ranges::DUM_FIRST && raw <= ranges::DUM_LAST) ||
+                  (raw >= ranges::DUL_FIRST && raw <= ranges::DUL_LAST);
+  if (!dual_use) return false;
+  KeyRoleManager::modified_keys_t* entry = keyRoleManager.get_configured_qukeys(raw);
+  if (entry == nullptr || entry->sk_id < ranges::DYNAMIC_SUPER_FIRST) return false;
+  return SuperkeysHandler::hold_tap_enabled(entry->sk_id - ranges::DYNAMIC_SUPER_FIRST);
+}
+
 bool Qukeys::isDualUseKey(Key key) {
   // Test for DualUse modifiers:
   if (key >= ranges::DUM_FIRST && key <= ranges::DUM_LAST) {

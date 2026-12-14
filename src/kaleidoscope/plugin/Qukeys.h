@@ -261,6 +261,17 @@ class Qukeys : public kaleidoscope::Plugin {
   bool processQueue();
   void flushEvent(Key event_key);
   bool isQukey(KeyAddr k);
+
+  // Hold Tap Action (superkeys.holdtap), for the Fast Superkeys that KeyRoleManager turns into
+  // qukeys: the qukey whose plain tap ended last, with no other key pressed in between, and when;
+  // and the qukey press that started inside that window, if any. Held to the hold timeout, that
+  // press takes its primary (Tap) value instead of its alternate (Hold) one; released sooner, it is
+  // an ordinary tap.
+  KeyAddr hold_tap_addr_;
+  uint16_t hold_tap_release_{0};
+  bool hold_tap_window_open_{false};
+  KeyAddr hold_tap_armed_addr_;
+  bool holdTapEnabled(KeyAddr k);
   bool isDualUseKey(Key key);
   bool releaseDelayed(uint16_t overlap_start, uint16_t overlap_end) const;
   bool isKeyAddrInQueueBeforeIndex(KeyAddr k, uint8_t index) const;

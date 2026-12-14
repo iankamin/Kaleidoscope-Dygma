@@ -121,6 +121,18 @@ class AutoshiftDygma : public kaleidoscope::Plugin {
     }
   }
 
+  /* Hold-tap: the key whose tap was emitted last, and when it came up (0 = no
+   * window open). Pressing that same key again, with no other key in between,
+   * within the superkey tap timeout + hold_timeout_ms still waits as usual; but
+   * if it is held past the timeout it repeats the plain character instead of
+   * the shifted one (pending_plain_hold_). */
+  KeyAddr  last_tap_addr_;
+  uint32_t last_tap_release_ = 0;
+  bool     pending_plain_hold_ = false;
+
+  void noteTapReleased(KeyAddr key_addr);
+  bool isHoldTapRepress(KeyAddr key_addr) const;
+
   /* RAM copy of the EEPROM slice; p_autoshift_config stays null until
    * reserveStorage() has loaded it. */
   autoshift_config_t         config_;

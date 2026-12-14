@@ -112,6 +112,9 @@ class KeyRoleManager : public kaleidoscope::Plugin
      * After setting up the storage, it updates the KeyRoleManager cache to ensure consistency with the stored values.
      */
     void setup_superkeys(uint8_t _max_layers);
+    // Reserves the superkeys' Hold Tap Action flags. Call after every other storage reservation:
+    // the slice is appended at the end so that no existing setting moves.
+    void reserve_hold_tap_storage();
 
     Key search_and_replace(Key key);
 

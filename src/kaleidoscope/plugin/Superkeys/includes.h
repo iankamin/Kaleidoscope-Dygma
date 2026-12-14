@@ -45,11 +45,13 @@ namespace Utils
     };
 
     // Shared configuration structure (points to SuperkeysHandler::Configurations)
-    struct SharedConfig 
+    struct SharedConfig
     {
         uint16_t hold_start_;
         uint16_t time_out_;
         uint8_t overlap_threshold_;
+        // One bit per superkey index: set when its Hold Tap Action is on (see SuperkeysHandler::HoldTapConfig)
+        const uint8_t *hold_tap_flags_;
     };
 
     enum class TapType : uint8_t

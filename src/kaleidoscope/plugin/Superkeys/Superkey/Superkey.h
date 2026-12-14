@@ -40,6 +40,8 @@ public:
   void init_timer();
   uint16_t get_index() const;
   bool is_qukey() const;
+  // Closes the Hold Tap Action window: the next press is not a hold-tap
+  void cancel_hold_tap() { last_tap_release_ = 0; }
 
   // Key actions
   void key_pressed();
@@ -87,6 +89,11 @@ private:
     uint8_t cache_modifiers{0}; // This is used to cache the modifiers that are active when the superkey is pressed.
   };
   SuperKeyState superKeyState{};
+  // When the last tap of this (Fast) superkey was released, 0 if the next press cannot be a hold-tap.
+  // Not cleared by disable(): it has to outlive the cycle that ended with the tap.
+  uint32_t last_tap_release_{0};
+  // This press started inside the Hold Tap Action window: a hold sends Tap instead of Hold
+  bool hold_tap_armed_{false};
 
   uint8_t index_{};
   const Utils::SharedConfig* shared_config_{nullptr}; // Pointer to shared configuration (4 bytes instead of 6)
@@ -115,6 +122,7 @@ private:
    * This method checks if the superkey has only two actions configured, and if so, sets the `is_qukey` state to true.
    */
   void check_if_sk_qukey();
+  bool hold_tap_enabled() const;
 
   void check_if_sk_interruptable(const Key &Action);
 

@@ -21,6 +21,7 @@
 #include "CapsWordDygma.h"
 #include "KeyRoleManager.h"
 #include "OneShot.h"
+#include "SuperkeysHandler.h"
 
 #include "Kaleidoscope-FocusSerial.h"
 #include "kaleidoscope/key_events.h"
@@ -61,6 +62,15 @@ EventHandlerResult AutoshiftDygma::onKeyswitchEvent(Key &mapped_key, KeyAddr key
     return EventHandlerResult::OK;
   }
 
+  /* Hold-tap: is this press the same key again, right after its own tap? Any
+   * press closes the window, so only the same key twice in a row qualifies. */
+  bool hold_tap_press = false;
+  if (keyToggledOn(key_state))
+  {
+    hold_tap_press    = isHoldTapRepress(key_addr);
+    last_tap_release_ = 0;
+  }
+
   /* A key whose tap was already emitted by rollover is still physically down.
    * Swallow everything from it until it comes back up, otherwise the scanner
    * would keep re-pressing the character every cycle and the host would repeat
@@ -70,6 +80,8 @@ EventHandlerResult AutoshiftDygma::onKeyswitchEvent(Key &mapped_key, KeyAddr key
     if (keyToggledOff(key_state))
     {
       resolved_addr_ = KeyAddr();
+      /* No hold-tap window here: this tap was resolved by another key going
+       * down, so the next press is not "the same key twice in a row". */
     }
 
     return EventHandlerResult::EVENT_CONSUMED;
@@ -81,11 +93,12 @@ EventHandlerResult AutoshiftDygma::onKeyswitchEvent(Key &mapped_key, KeyAddr key
    * modifier_flag_mask, and requestModifiers() keeps re-arming it. */
   if (state_ == State::HOLDING && key_addr == pending_addr_)
   {
-    mapped_key = Key(pending_kc_, SHIFT_HELD);
+    mapped_key = Key(pending_kc_, pending_plain_hold_ ? 0 : SHIFT_HELD);
 
     if (keyToggledOff(key_state))
     {
-      state_ = State::IDLE;
+      state_              = State::IDLE;
+      pending_plain_hold_ = false;
     }
 
     return EventHandlerResult::OK;
@@ -181,6 +194,9 @@ EventHandlerResult AutoshiftDygma::onKeyswitchEvent(Key &mapped_key, KeyAddr key
     pending_kc_   = keycode;
     start_time_   = Runtime.millisAtCycleStart();
     state_        = State::WAITING;
+    /* A hold-tap re-press waits like any other press: released early it is an
+     * ordinary tap, but a hold repeats the plain character instead of shifting. */
+    pending_plain_hold_ = hold_tap_press;
 
     AS_LOG("[AS] retained, waiting for tap/hold decision");
 
@@ -192,6 +208,7 @@ EventHandlerResult AutoshiftDygma::onKeyswitchEvent(Key &mapped_key, KeyAddr key
     if (keyToggledOff(key_state))
     {
       emitTap();
+      noteTapReleased(key_addr);
     }
 
     return EventHandlerResult::EVENT_CONSUMED;
@@ -219,13 +236,29 @@ EventHandlerResult AutoshiftDygma::beforeReportingState()
    * toggled_on, so a Key carrying SHIFT_HELD that arrives as a plain hold
    * would never put the shift in the report. From here on the key is kept
    * pressed by rewriting the scanner's held events in onKeyswitchEvent(). */
-  handleKeyswitchEvent(Key(pending_kc_, SHIFT_HELD), pending_addr_, IS_PRESSED | INJECTED);
+  handleKeyswitchEvent(Key(pending_kc_, pending_plain_hold_ ? 0 : SHIFT_HELD), pending_addr_, IS_PRESSED | INJECTED);
 
   debug_holds_++;
   AS_LOG("[AS] HOLD -> emitting shifted kc=0x%02X", pending_kc_);
   state_ = State::HOLDING;
 
   return EventHandlerResult::OK;
+}
+
+void AutoshiftDygma::noteTapReleased(KeyAddr key_addr)
+{
+  last_tap_addr_    = key_addr;
+  last_tap_release_ = Runtime.millisAtCycleStart();
+}
+
+bool AutoshiftDygma::isHoldTapRepress(KeyAddr key_addr) const
+{
+  if (last_tap_release_ == 0 || key_addr != last_tap_addr_ || p_autoshift_config == nullptr)
+  {
+    return false;
+  }
+  uint32_t window = (uint32_t)SuperkeysHandler::tap_timeout_ms() + (uint32_t)p_autoshift_config->hold_timeout_ms;
+  return !Runtime.hasTimeExpired(last_tap_release_, window);
 }
 
 void AutoshiftDygma::passThroughAsPlainKey(Key &mapped_key, KeyAddr key_addr,
@@ -327,6 +360,7 @@ void AutoshiftDygma::emitTap(void)
   debug_taps_++;
   AS_LOG("[AS] TAP -> emitting plain kc=0x%02X", pending_kc_);
   state_        = State::IDLE;
+  pending_plain_hold_ = false;
   pending_addr_ = KeyAddr();
   pending_kc_   = 0;
 }
